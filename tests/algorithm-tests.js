@@ -166,4 +166,11 @@ calculateRSI = originalRSI;
 calculateMACD = originalMACD;
 getVolumeTrend = originalVolumeTrend;
 
+// Đánh giá tín hiệu đã lưu phải dùng cùng quy tắc T+2 và trailing stop với backtest.
+eval(fs.readFileSync(path.join(projectRoot, 'js', 'signal-store.js'), 'utf8'));
+const outcomeCandles = [candle(1, 100), candle(2, 100), candle(3, 80), candle(4, 85), candle(5, 86), candle(6, 87)]
+    .map(item => ({ ...item, high: item.close + 1, low: item.close - 1 }));
+const t2Outcome = calculateOutcome({ sessionDate: '2025-01-01', tradePlan: { stopLoss: 95, atr: 2 } }, outcomeCandles, 5);
+assert(t2Outcome.status === 'STOP' && t2Outcome.evaluatedDate === '2025-01-04', 'Tín hiệu đã lưu chỉ được thoát từ phiên T+2.');
+
 console.log('Algorithm tests passed.');
