@@ -15,10 +15,11 @@ API và dữ liệu realtime có thể thiếu hoặc trễ. Thuật toán phả
 
 - SMA 10/20/50 cho cấu trúc xu hướng.
 - RSI 14 theo Wilder smoothing.
-- MACD 12/26/9 và histogram.
+- EMA khởi tạo bằng SMA của `period` phiên đầu (giống TradingView).
+- MACD 12/26/9 và histogram, cần tối thiểu 35 nến.
 - Bollinger Bands 20 phiên, độ lệch chuẩn 2.
 - ATR 14 cho khoảng dừng lỗ theo biến động.
-- Khối lượng hiện tại so với trung bình 20 phiên trước.
+- Khối lượng hiện tại so với trung bình 20 phiên trước. Trong phiên, khối lượng được quy đổi ra cả ngày theo thời gian khớp lệnh HOSE đã trôi qua (9:00–11:30, 13:00–14:45, sàn 15%).
 - Mẫu nến và vị trí so với vùng giá gần đây.
 
 ## Chiến lược được nhận diện
@@ -89,6 +90,7 @@ Backtest dùng walk-forward:
 - Benchmark cũng bị cắt tại đúng thời điểm tín hiệu.
 - Chờ tối đa ba phiên để giá đi vào vùng mua.
 - Không dùng high/low của chính nến khớp lệnh để quyết định stop/target.
+- Tuân thủ T+2: cổ phiếu mua phiên T chỉ được bán từ phiên T+2; nếu giá gap qua stop/target trong lúc chờ về, lệnh khớp ở giá mở cửa phiên bán được đầu tiên.
 - Sau khi đạt 1R, stop hòa vốn chỉ có hiệu lực từ phiên kế tiếp.
 - Mỗi lệnh rủi ro tối đa khoảng 1% tài khoản và tỷ trọng tối đa 25%.
 - Tính phí mua/bán, thuế bán và trượt giá.

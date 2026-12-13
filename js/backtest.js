@@ -52,7 +52,7 @@ function runWalkForwardBacktest(symbol, candles, benchmarkCandles = [], strategy
                 break;
             }
         }
-        if (entryIndex < 0 || rawEntryPrice <= result.tradePlan.stopLoss) continue;
+        if (entryIndex < 0 || entryIndex + 2 > candles.length - 1 || rawEntryPrice <= result.tradePlan.stopLoss) continue;
         const entryCandle = candles[entryIndex];
         const entryPrice = rawEntryPrice * (1 + PAPER_SLIPPAGE_RATE);
         const stopLoss = result.tradePlan.stopLoss;
@@ -69,6 +69,8 @@ function runWalkForwardBacktest(symbol, candles, benchmarkCandles = [], strategy
         let exitReason = 'TIME';
 
         // Không dùng high/low của nến khớp lệnh vì không biết biến động xảy ra trước hay sau thời điểm khớp.
+        // Quy tắc T+2 của thị trường Việt Nam: cổ phiếu mua phiên T chỉ bán được từ phiên T+2.
+        const firstSellableIndex = entryIndex + 2;
         for (let index = entryIndex + 1; index <= lastExitIndex; index++) {
             const candle = candles[index];
             const markedReturn = ((candle.close - entryPrice) / entryPrice) * positionWeight;
@@ -78,14 +80,15 @@ function runWalkForwardBacktest(symbol, candles, benchmarkCandles = [], strategy
             const lowEquity = equityBeforeTrade * (1 + lowReturn);
             maxDrawdown = Math.max(maxDrawdown, (peakEquity - lowEquity) / peakEquity * 100);
 
-            if (candle.open <= activeStop || candle.low <= activeStop) {
+            const canSell = index >= firstSellableIndex;
+            if (canSell && (candle.open <= activeStop || candle.low <= activeStop)) {
                 rawExitPrice = candle.open <= activeStop ? candle.open : activeStop;
                 exitIndex = index;
                 exitReason = breakevenArmed ? 'BREAKEVEN' : 'STOP';
                 break;
             }
-            if (candle.open >= target || candle.high >= target) {
-                rawExitPrice = target;
+            if (canSell && (candle.open >= target || candle.high >= target)) {
+                rawExitPrice = Math.max(target, candle.open);
                 exitIndex = index;
                 exitReason = 'TARGET';
                 break;

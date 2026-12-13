@@ -12,15 +12,24 @@ function calculateSMA(data, period) {
     return sum / period;
 }
 
-// 2. Đường trung bình động hàm mũ (EMA)
+// 2. Đường trung bình động hàm mũ (EMA), khởi tạo bằng SMA của `period` phiên đầu
+// giống TradingView/AmiBroker để giá trị không phụ thuộc vào giá đóng cửa đầu tiên.
+function calculateEMASeries(values, period) {
+    if (!values || values.length < period) return [];
+    const k = 2 / (period + 1);
+    let ema = values.slice(0, period).reduce((sum, value) => sum + value, 0) / period;
+    const series = [ema];
+    for (let i = period; i < values.length; i++) {
+        ema = (values[i] * k) + (ema * (1 - k));
+        series.push(ema);
+    }
+    return series;
+}
+
 function calculateEMA(data, period) {
     if (!data || data.length < period) return null;
-    const k = 2 / (period + 1);
-    let ema = data[0].close;
-    for (let i = 1; i < data.length; i++) {
-        ema = (data[i].close * k) + (ema * (1 - k));
-    }
-    return ema;
+    const series = calculateEMASeries(data.map(candle => candle.close), period);
+    return series.length ? series[series.length - 1] : null;
 }
 
 // 3. RSI chuẩn Wilder's Smoothing (Chuẩn xác như TradingView / SSI / VNDirect)
@@ -52,45 +61,26 @@ function calculateRSI(data, period = 14) {
     return 100 - (100 / (1 + rs));
 }
 
-// 4. MACD & Signal chuẩn xác (Full EMA Array Calculation)
+// 4. MACD 12/26/9: EMA khởi tạo bằng SMA, đường Signal là EMA 9 của chuỗi MACD.
 function calculateMACD(data, shortPeriod = 12, longPeriod = 26, signalPeriod = 9) {
-    if (!data || data.length <= longPeriod + signalPeriod) return null;
-    
-    const kShort = 2 / (shortPeriod + 1);
-    const kLong = 2 / (longPeriod + 1);
-    
-    let emaShort = data[0].close;
-    let emaLong = data[0].close;
-    const macdLine = [];
-
-    for (let i = 1; i < data.length; i++) {
-        emaShort = (data[i].close * kShort) + (emaShort * (1 - kShort));
-        emaLong = (data[i].close * kLong) + (emaLong * (1 - kLong));
-        if (i >= longPeriod - 1) {
-            macdLine.push(emaShort - emaLong);
-        }
-    }
-
-    if (macdLine.length < signalPeriod) return null;
-
-    // Tính Signal Line (EMA 9 của mảng MACD Line)
-    const kSignal = 2 / (signalPeriod + 1);
-    let signalEma = macdLine[0];
-    const signalLine = [signalEma];
-
-    for (let i = 1; i < macdLine.length; i++) {
-        signalEma = (macdLine[i] * kSignal) + (signalEma * (1 - kSignal));
-        signalLine.push(signalEma);
-    }
+    if (!data || data.length < longPeriod + signalPeriod) return null;
+    const closes = data.map(candle => candle.close);
+    const emaShort = calculateEMASeries(closes, shortPeriod);
+    const emaLong = calculateEMASeries(closes, longPeriod);
+    // emaShort[i] ứng với nến i + shortPeriod - 1; căn hai chuỗi theo nến của emaLong.
+    const offset = longPeriod - shortPeriod;
+    const macdLine = emaLong.map((longValue, index) => emaShort[index + offset] - longValue);
+    const signalLine = calculateEMASeries(macdLine, signalPeriod);
+    if (signalLine.length < 2) return null;
 
     const currentMACD = macdLine[macdLine.length - 1];
     const prevMACD = macdLine[macdLine.length - 2];
     const currentSignal = signalLine[signalLine.length - 1];
     const prevSignal = signalLine[signalLine.length - 2];
 
-    return { 
-        macd: currentMACD, 
-        signal: currentSignal, 
+    return {
+        macd: currentMACD,
+        signal: currentSignal,
         hist: currentMACD - currentSignal,
         prevHist: prevMACD - prevSignal,
         isBullishCross: prevMACD <= prevSignal && currentMACD > currentSignal,
@@ -114,13 +104,31 @@ function calculateBollingerBands(data, period = 20, multiplier = 2) {
     };
 }
 
-// 6. Xu hướng Volume (Tỷ lệ % so với trung bình 20 phiên)
-function getVolumeTrend(data, period = 20) {
+// Tỷ lệ thời gian khớp lệnh đã trôi qua của phiên HOSE (9:00–11:30, 13:00–14:45 giờ VN).
+// Trả 1 khi nến cuối không phải phiên hôm nay hoặc phiên đã kết thúc.
+const VN_UTC_OFFSET_MS = 7 * 60 * 60 * 1000;
+function estimateSessionProgress(lastCandleTime, nowMs = Date.now()) {
+    if (!Number.isFinite(lastCandleTime) || !Number.isFinite(nowMs)) return 1;
+    const candleDay = new Date(lastCandleTime + VN_UTC_OFFSET_MS).toISOString().slice(0, 10);
+    const nowVn = new Date(nowMs + VN_UTC_OFFSET_MS);
+    if (candleDay !== nowVn.toISOString().slice(0, 10)) return 1;
+    const minutes = nowVn.getUTCHours() * 60 + nowVn.getUTCMinutes();
+    const morning = Math.min(Math.max(minutes - 540, 0), 150);
+    const afternoon = Math.min(Math.max(minutes - 780, 0), 105);
+    return Math.min(1, (morning + afternoon) / 255);
+}
+
+// 6. Khối lượng phiên hiện tại so với trung bình 20 phiên trước (%).
+// Trong phiên, khối lượng được quy đổi ra cả ngày theo thời gian đã giao dịch
+// (sàn 15% để tránh phóng đại nhiễu đầu phiên).
+function getVolumeTrend(data, period = 20, nowMs = Date.now()) {
     if (!data || data.length <= period) return 0;
     const previousVolumes = data.slice(-(period + 1), -1).map(candle => Number(candle.volume) || 0);
     const avgVol = previousVolumes.reduce((sum, volume) => sum + volume, 0) / period;
-    const currentVol = data[data.length - 1].volume;
-    return avgVol > 0 ? (currentVol / avgVol) * 100 : 0;
+    const lastCandle = data[data.length - 1];
+    const progress = Math.max(0.15, estimateSessionProgress(lastCandle.time, nowMs));
+    const projectedVol = (Number(lastCandle.volume) || 0) / progress;
+    return avgVol > 0 ? (projectedVol / avgVol) * 100 : 0;
 }
 
 function calculateATR(data, period = 14) {

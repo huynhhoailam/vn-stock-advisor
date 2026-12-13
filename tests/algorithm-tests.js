@@ -103,4 +103,43 @@ const fallingCandles = Array.from({ length: 80 }, (_, index) => {
 const confirmedExit = evaluateStock('WEAK', fallingCandles, null, { type: 'BEAR', adjustment: -8 }, flatBenchmark);
 assert(confirmedExit.exitRisk.score >= 70, 'Xu hướng giảm có nhiều xác nhận phải tạo rủi ro thoát vị thế cao.');
 assert(confirmedExit.signal === 'STRONG_SELL', 'Chỉ tín hiệu suy yếu được xác nhận mới được gắn BÁN MẠNH.');
+
+// EMA khởi tạo bằng SMA: với chuỗi hằng số EMA phải bằng đúng giá trị đó, và
+// với chuỗi đủ dài phải khớp công thức đệ quy chuẩn.
+const emaInput = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((close, index) => candle(index + 1, close));
+const expectedEma = (() => { let e = (1 + 2 + 3) / 3; for (let i = 3; i < 10; i++) e = (i + 1) * 0.5 + e * 0.5; return e; })();
+assert(Math.abs(calculateEMA(emaInput, 3) - expectedEma) < 1e-9, 'EMA phải khởi tạo bằng SMA của các phiên đầu.');
+
+// MACD: chuỗi tăng tuyến tính đều có MACD dương và hội tụ; đủ 35 nến mới tính.
+const linear = Array.from({ length: 120 }, (_, index) => candle(index + 1, 100 + index));
+const linearMacd = calculateMACD(linear);
+assert(linearMacd && linearMacd.macd > 0, 'MACD của xu hướng tăng đều phải dương.');
+assert(Math.abs(linearMacd.macd - 7) < 0.05, 'MACD của chuỗi tăng 1/phiên phải hội tụ về (26-12)/2 = 7.');
+assert(calculateMACD(linear.slice(0, 34)) === null && calculateMACD(linear.slice(0, 35)) !== null, 'MACD cần tối thiểu 26 + 9 nến.');
+
+// Khối lượng trong phiên phải được quy đổi ra cả ngày.
+const today = Date.UTC(2026, 5, 10, 2, 0); // 9:00 giờ VN
+const intraday = Array.from({ length: 20 }, (_, index) => candle(index + 1, 10, 1000));
+intraday.push({ ...candle(1, 10, 500), time: today });
+const noonVn = Date.UTC(2026, 5, 10, 4, 30) + 1; // 11:30 giờ VN = 150/255 phiên
+assert(Math.abs(estimateSessionProgress(today, noonVn) - 150 / 255) < 1e-3, 'Tiến độ phiên sáng phải tính theo giờ khớp lệnh HOSE.');
+assert(Math.abs(getVolumeTrend(intraday, 20, noonVn) - 50 / (150 / 255)) < 0.1, 'Khối lượng giữa phiên phải được quy đổi ra cả ngày.');
+assert(Math.abs(getVolumeTrend(intraday, 20, Date.UTC(2026, 5, 11, 2, 0)) - 50) < 1e-9, 'Nến của phiên đã đóng không được quy đổi.');
+
+// Backtest phải tôn trọng T+2: không thể thoát lệnh ở phiên ngay sau ngày mua.
+evaluateStock = (_symbol, knownData) => {
+    const price = knownData[knownData.length - 1].close;
+    return { signal: 'STRONG_BUY', score: 90, strategies: [{ type: 'LEADER' }],
+        tradePlan: { entryLow: price * 0.99, entryHigh: price * 1.02, stopLoss: price * 0.95, target1: price * 1.08 } };
+};
+const crashCandles = Array.from({ length: 70 }, (_, index) => candle(index + 1, 100, 1000));
+crashCandles[62] = { ...candle(63, 80, 1000), open: 80, high: 81, low: 79 }; // T+1 sau ngày mua 61
+crashCandles[63] = { ...candle(64, 85, 1000), open: 85, high: 86, low: 84 };
+const t2Result = runWalkForwardBacktest('T2', crashCandles, [], 'TREND');
+const firstTrade = t2Result.trades[0];
+assert(firstTrade && firstTrade.entryDate === new Date(crashCandles[61].time).toISOString().slice(0, 10), 'Lệnh thử phải khớp ở phiên sau tín hiệu.');
+assert(firstTrade.exitDate === new Date(crashCandles[63].time).toISOString().slice(0, 10), 'Lệnh mua phiên T chỉ được bán từ phiên T+2.');
+assert(Math.abs(firstTrade.exitPrice - 85 * (1 - PAPER_SLIPPAGE_RATE)) < 1e-9, 'Gap qua stop phải khớp ở giá mở cửa phiên bán được đầu tiên.');
+evaluateStock = originalEvaluateStock;
+
 console.log('Algorithm tests passed.');
