@@ -500,8 +500,8 @@ function evaluateStock(symbol, candles, vpsInfo = null, marketRegime = null, ben
             ? Math.max(-4, marketRegime.adjustment)
             : marketRegime.adjustment;
         score += adjustment;
-        if (adjustment > 0) reasons.unshift(`📈 Thị trường thuận xu hướng: +${adjustment} điểm`);
-        if (adjustment < 0) reasons.unshift(`🛡️ Thị trường rủi ro: ${adjustment} điểm`);
+        if (adjustment > 0) reasons.push(`📈 Thị trường thuận xu hướng: +${adjustment} điểm`);
+        if (adjustment < 0) reasons.push(`🛡️ Thị trường rủi ro: ${adjustment} điểm`);
     }
 
     // Điểm rủi ro thoát vị thế độc lập với điểm cơ hội mua.

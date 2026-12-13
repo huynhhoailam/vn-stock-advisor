@@ -8,7 +8,8 @@ let marketBenchmarkCandles = [];
 let analysisViewRequestId = 0;
 
 // Format functions
-const fmtPrice = (val) => new Intl.NumberFormat('vi-VN').format(val * 1000);
+// Giá nội bộ tính bằng nghìn đồng; hiển thị VNĐ làm tròn tới đồng.
+const fmtPrice = (val) => new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 }).format(Math.round(val * 1000));
 const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[character]));
 const safeExternalUrl = value => {
     try {
@@ -253,15 +254,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         modalSettings?.classList.add('hidden');
     });
 
-    // Auto-open Settings nếu chưa từng nhập Key (lần đầu dùng app)
     // Không giữ API key lâu dài trong localStorage; xóa dữ liệu từ phiên bản cũ nếu có.
+    // AI là lớp bổ trợ nên không tự bật hộp cấu hình khi mở app; người dùng mở bằng nút cài đặt.
     localStorage.removeItem('geminiApiKey');
-    if (!sessionStorage.getItem('geminiApiKey') && !localStorage.getItem('ai_setup_done')) {
-        setTimeout(() => {
-            localStorage.setItem('ai_setup_done', '1');
-            openSettings();
-        }, 2000);
-    }
 });
 
 // Event delegation thay cho inline onclick để CSP có thể chặn script nội tuyến.
@@ -591,7 +586,7 @@ function renderScannerResults() {
                 ${plan && (res.signal === 'BUY' || res.signal === 'STRONG_BUY') ? `<div class="grid grid-cols-3 gap-2 mt-2 text-[10px] text-center">
                     <div class="bg-blue-500/10 rounded p-1.5"><div class="text-gray-500">Vùng vào</div><b class="text-blue-300">${fmtPrice(plan.entryLow)}–${fmtPrice(plan.entryHigh)}</b></div>
                     <div class="bg-red-500/10 rounded p-1.5"><div class="text-gray-500">Dừng lỗ</div><b class="text-red-300">${fmtPrice(plan.stopLoss)}</b></div>
-                    <div class="bg-green-500/10 rounded p-1.5"><div class="text-gray-500">Mục tiêu</div><b class="text-green-300">${fmtPrice(plan.target1)}</b></div>
+                    <div class="bg-green-500/10 rounded p-1.5"><div class="text-gray-500">Mốc lãi 1.5R</div><b class="text-green-300">${fmtPrice(plan.target1)}</b></div>
                 </div>` : ''}
                 ${isExitSignal ? `<div class="mt-2 rounded-lg bg-red-500/10 border border-red-500/20 p-2 text-[10px] text-red-200"><b>Cơ sở cảnh báo:</b> ${(res.exitRisk?.reasons || []).join(' · ') || 'Xu hướng suy yếu'}</div>` : ''}
                 ${(res.signal === 'BUY' || res.signal === 'STRONG_BUY') ? `<button data-paper-symbol="${res.symbol}" data-paper-side="BUY" class="mt-2 w-full text-xs font-bold text-blue-300 border border-blue-500/30 bg-blue-500/10 rounded-lg py-2"><i class="fas fa-flask mr-1"></i>Mua thử ${res.symbol}</button>` : ''}
@@ -856,8 +851,11 @@ function renderMainChart(canvasId, data) {
 
     // Chart.js default doesn't have Candlestick without plugins, so we use a Line chart with close price
     // which is usually enough for retail mobile apps.
-    const labels = data.map(d => new Date(d.time).toLocaleDateString('vi-VN'));
+    const labels = data.map(d => new Date(d.time).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' }));
     const prices = data.map(d => d.close);
+    const movingAverage = period => prices.map((_, index) => index + 1 < period
+        ? null
+        : prices.slice(index + 1 - period, index + 1).reduce((sum, value) => sum + value, 0) / period);
 
     const isUp = prices[prices.length-1] >= prices[0];
     const color = isUp ? '#00C853' : '#FF3D00';
@@ -882,6 +880,24 @@ function renderMainChart(canvasId, data) {
                     gradient.addColorStop(1, '#0B0E1400');
                     return gradient;
                 }
+            }, {
+                label: 'MA20',
+                data: movingAverage(20),
+                borderColor: '#FFC107',
+                borderWidth: 1.2,
+                pointRadius: 0,
+                pointHitRadius: 0,
+                tension: 0.1,
+                fill: false
+            }, {
+                label: 'MA50',
+                data: movingAverage(50),
+                borderColor: '#2962FF',
+                borderWidth: 1.2,
+                pointRadius: 0,
+                pointHitRadius: 0,
+                tension: 0.1,
+                fill: false
             }]
         },
         options: {
@@ -891,9 +907,10 @@ function renderMainChart(canvasId, data) {
                 intersect: false,
                 mode: 'index',
             },
-            plugins: { 
-                legend: { display: false },
+            plugins: {
+                legend: { display: true, position: 'top', align: 'start', labels: { color: '#9CA3AF', boxWidth: 10, boxHeight: 2, font: { size: 10 } } },
                 tooltip: {
+                    callbacks: { label: item => item.raw == null ? null : `${item.dataset.label}: ${fmtPrice(item.raw)}` },
                     backgroundColor: '#151924',
                     titleColor: '#D1D5DB',
                     bodyColor: '#fff',
@@ -905,13 +922,13 @@ function renderMainChart(canvasId, data) {
                 x: { 
                     display: true, 
                     grid: { display: false, drawBorder: false },
-                    ticks: { maxTicksLimit: 5, color: '#6B7280' }
+                    ticks: { maxTicksLimit: 4, maxRotation: 0, color: '#6B7280' }
                 }, 
                 y: { 
                     display: true, 
                     position: 'right',
                     grid: { color: '#2A2E39', drawBorder: false },
-                    ticks: { color: '#6B7280' }
+                    ticks: { color: '#6B7280', maxTicksLimit: 5, callback: value => `${Number(value).toLocaleString('vi-VN')}k` }
                 } 
             },
         }
