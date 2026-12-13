@@ -221,13 +221,15 @@ async function renderPortfolio() {
         const isDailyUp = dailyChangePercent != null && dailyChangePercent >= 0;
         const dailyColorClass = dailyChangePercent == null ? 'text-gray-500' : (isDailyUp ? 'text-brand-up' : 'text-brand-down');
         const technicalStop = evalResult?.tradePlan?.stopLoss ? evalResult.tradePlan.stopLoss * 1000 : null;
+        const trailingStop = evalResult?.tradePlan?.trailingStop ? evalResult.tradePlan.trailingStop * 1000 : null;
         const technicalTarget = evalResult?.tradePlan?.target1 ? evalResult.tradePlan.target1 * 1000 : null;
         if (!item.stopLoss && technicalStop) {
             item.stopLoss = technicalStop;
             item.initialStopLoss = technicalStop;
             portfolioPlanChanged = true;
-        } else if (item.stopLoss && technicalStop && technicalStop > item.stopLoss && currentPrice > item.stopLoss) {
-            item.stopLoss = Math.min(technicalStop, currentPrice * 0.995);
+        } else if (item.stopLoss && trailingStop && trailingStop > item.stopLoss && currentPrice > item.stopLoss) {
+            // Chỉ nâng stop theo trailing 3 ATR, không bao giờ hạ xuống.
+            item.stopLoss = Math.min(trailingStop, currentPrice * 0.995);
             portfolioPlanChanged = true;
         }
         if (!item.initialStopLoss && item.stopLoss) {
@@ -241,13 +243,6 @@ async function renderPortfolio() {
         let suggestedStop = item.stopLoss || null;
         const suggestedTarget = item.target || null;
         const stopBreached = Boolean(suggestedStop && currentPrice <= suggestedStop);
-        const initialRisk = item.initialStopLoss ? Math.max(item.buyPrice - item.initialStopLoss, item.buyPrice * 0.01) : null;
-        const profitR = initialRisk ? (currentPrice - item.buyPrice) / initialRisk : null;
-        if (!stopBreached && profitR >= 1 && item.stopLoss < item.buyPrice) {
-            item.stopLoss = item.buyPrice;
-            suggestedStop = item.stopLoss;
-            portfolioPlanChanged = true;
-        }
         const isExitSignal = evalResult?.signal === 'SELL' || evalResult?.signal === 'STRONG_SELL';
         const isBuySignal = evalResult?.signal === 'BUY' || evalResult?.signal === 'STRONG_BUY';
         const inEntryZone = Boolean(evalResult?.tradePlan && currentPrice >= evalResult.tradePlan.entryLow * 1000 && currentPrice <= evalResult.tradePlan.entryHigh * 1000);

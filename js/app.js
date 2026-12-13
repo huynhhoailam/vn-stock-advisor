@@ -8,7 +8,8 @@ let marketBenchmarkCandles = [];
 let analysisViewRequestId = 0;
 
 // Format functions
-const fmtPrice = (val) => new Intl.NumberFormat('vi-VN').format(val * 1000);
+// Giá nội bộ tính bằng nghìn đồng; hiển thị VNĐ làm tròn tới đồng.
+const fmtPrice = (val) => new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 }).format(Math.round(val * 1000));
 const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[character]));
 const safeExternalUrl = value => {
     try {
@@ -253,15 +254,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         modalSettings?.classList.add('hidden');
     });
 
-    // Auto-open Settings nếu chưa từng nhập Key (lần đầu dùng app)
     // Không giữ API key lâu dài trong localStorage; xóa dữ liệu từ phiên bản cũ nếu có.
+    // AI là lớp bổ trợ nên không tự bật hộp cấu hình khi mở app; người dùng mở bằng nút cài đặt.
     localStorage.removeItem('geminiApiKey');
-    if (!sessionStorage.getItem('geminiApiKey') && !localStorage.getItem('ai_setup_done')) {
-        setTimeout(() => {
-            localStorage.setItem('ai_setup_done', '1');
-            openSettings();
-        }, 2000);
-    }
 });
 
 // Event delegation thay cho inline onclick để CSP có thể chặn script nội tuyến.
@@ -434,52 +429,63 @@ async function runScanner() {
 
     scannedResults = []; // reset
 
-    // 2. Lọc Top 60 mã HOSE thanh khoản cao nhất qua VPS API & lấy realtime metadata
-    const { topSymbols, vpsMap } = await getTopLiquidityHoseSymbols(60, (pct, msg) => {
-        progressBar.style.width = `${pct}%`;
-        percentEl.textContent = `${pct}%`;
-        statusTextEl.textContent = msg;
-    });
-
-    // 3. Phân tích kỹ thuật chuyên sâu (120 ngày) cho Top mã thanh khoản
-    const total = topSymbols.length;
-    let completed = 0;
-    const batchSize = 20; // 20 mã song song/đợt -> Chỉ 3 đợt lặp là xong toàn bộ
-
-    for (let i = 0; i < total; i += batchSize) {
-        const batch = topSymbols.slice(i, i + batchSize);
-        const promises = batch.map(async (symbol) => {
-            try {
-                const candles = await fetchStockHistory(symbol, 120);
-                if (candles && candles.length >= 20) {
-                    const vpsInfo = vpsMap[symbol] || null;
-                    const result = evaluateStock(symbol, candles, vpsInfo, currentMarketRegime, marketBenchmarkCandles);
-                    if (result) scannedResults.push(result);
-                }
-            } catch (err) {
-                console.warn(`Lỗi khi phân tích ${symbol}:`, err);
-            }
-            completed++;
-            const pct = 40 + Math.round((completed / total) * 60); // 40% -> 100%
+    let scanFailed = false;
+    try {
+        // 2. Lọc Top 60 mã HOSE thanh khoản cao nhất qua VPS API & lấy realtime metadata
+        const { topSymbols, vpsMap } = await getTopLiquidityHoseSymbols(60, (pct, msg) => {
             progressBar.style.width = `${pct}%`;
             percentEl.textContent = `${pct}%`;
-            statusTextEl.textContent = `Bước 2/2: Đang phân tích kỹ thuật... (${completed}/${total})`;
+            statusTextEl.textContent = msg;
         });
 
-        await Promise.all(promises);
-    }
+        // 3. Phân tích kỹ thuật chuyên sâu (120 ngày) cho Top mã thanh khoản
+        const total = topSymbols.length;
+        let completed = 0;
+        const batchSize = 20; // 20 mã song song/đợt -> Chỉ 3 đợt lặp là xong toàn bộ
 
-    // Sắp xếp kết quả theo Điểm Chuyên Gia (Giảm dần)
-    scannedResults.sort((a, b) => b.score - a.score || b.indicators.volPercent - a.indicators.volPercent);
-    try {
-        await saveSignalBatch(scannedResults, currentMarketRegime);
-        await renderSignalHistoryStats();
+        for (let i = 0; i < total; i += batchSize) {
+            const batch = topSymbols.slice(i, i + batchSize);
+            const promises = batch.map(async (symbol) => {
+                try {
+                    const candles = await fetchStockHistory(symbol, 120);
+                    if (candles && candles.length >= 20) {
+                        const vpsInfo = vpsMap[symbol] || null;
+                        const result = evaluateStock(symbol, candles, vpsInfo, currentMarketRegime, marketBenchmarkCandles);
+                        if (result) scannedResults.push(result);
+                    }
+                } catch (err) {
+                    console.warn(`Lỗi khi phân tích ${symbol}:`, err);
+                }
+                completed++;
+                const pct = 40 + Math.round((completed / total) * 60); // 40% -> 100%
+                progressBar.style.width = `${pct}%`;
+                percentEl.textContent = `${pct}%`;
+                statusTextEl.textContent = `Bước 2/2: Đang phân tích kỹ thuật... (${completed}/${total})`;
+            });
+
+            await Promise.all(promises);
+        }
+
+        // Sắp xếp kết quả theo Điểm Chuyên Gia (Giảm dần)
+        scannedResults.sort((a, b) => b.score - a.score || b.indicators.volPercent - a.indicators.volPercent);
+        try {
+            await saveSignalBatch(scannedResults, currentMarketRegime);
+            await renderSignalHistoryStats();
+        } catch (error) {
+            console.warn('Không thể lưu lịch sử quét:', error.message);
+        }
     } catch (error) {
-        console.warn('Không thể lưu lịch sử quét:', error.message);
+        scanFailed = true;
+        console.error('Quét thị trường thất bại:', error);
+        statusTextEl.textContent = 'Không tải được dữ liệu thị trường. Kiểm tra kết nối và thử lại.';
+    } finally {
+        progressDiv.classList.add('hidden');
+        btn.classList.remove('hidden');
     }
-
-    progressDiv.classList.add('hidden');
-    btn.classList.remove('hidden');
+    if (scanFailed) {
+        btn.innerHTML = '<i class="fas fa-rotate-right mr-2"></i> Quét lại (lỗi dữ liệu)';
+        return;
+    }
     btn.innerHTML = '<i class="fas fa-check mr-2"></i> Đã Quét Xong';
     setTimeout(() => { btn.innerHTML = '<i class="fas fa-search mr-2"></i> Quét Cơ Hội Lại'; }, 3000);
 
@@ -580,7 +586,7 @@ function renderScannerResults() {
                 ${plan && (res.signal === 'BUY' || res.signal === 'STRONG_BUY') ? `<div class="grid grid-cols-3 gap-2 mt-2 text-[10px] text-center">
                     <div class="bg-blue-500/10 rounded p-1.5"><div class="text-gray-500">Vùng vào</div><b class="text-blue-300">${fmtPrice(plan.entryLow)}–${fmtPrice(plan.entryHigh)}</b></div>
                     <div class="bg-red-500/10 rounded p-1.5"><div class="text-gray-500">Dừng lỗ</div><b class="text-red-300">${fmtPrice(plan.stopLoss)}</b></div>
-                    <div class="bg-green-500/10 rounded p-1.5"><div class="text-gray-500">Mục tiêu</div><b class="text-green-300">${fmtPrice(plan.target1)}</b></div>
+                    <div class="bg-green-500/10 rounded p-1.5"><div class="text-gray-500">Mốc lãi 1.5R</div><b class="text-green-300">${fmtPrice(plan.target1)}</b></div>
                 </div>` : ''}
                 ${isExitSignal ? `<div class="mt-2 rounded-lg bg-red-500/10 border border-red-500/20 p-2 text-[10px] text-red-200"><b>Cơ sở cảnh báo:</b> ${(res.exitRisk?.reasons || []).join(' · ') || 'Xu hướng suy yếu'}</div>` : ''}
                 ${(res.signal === 'BUY' || res.signal === 'STRONG_BUY') ? `<button data-paper-symbol="${res.symbol}" data-paper-side="BUY" class="mt-2 w-full text-xs font-bold text-blue-300 border border-blue-500/30 bg-blue-500/10 rounded-lg py-2"><i class="fas fa-flask mr-1"></i>Mua thử ${res.symbol}</button>` : ''}
@@ -648,8 +654,9 @@ async function analyzeSymbol(symbol) {
             <div class="grid grid-cols-2 gap-2 text-xs">
                 <div><span class="text-gray-500">Vùng vào:</span> <b class="text-white">${fmtPrice(plan.entryLow)}–${fmtPrice(plan.entryHigh)}</b></div>
                 <div><span class="text-gray-500">Dừng lỗ:</span> <b class="text-red-400">${fmtPrice(plan.stopLoss)} (-${plan.riskPercent.toFixed(1)}%)</b></div>
-                <div><span class="text-gray-500">Mục tiêu 1:</span> <b class="text-green-400">${fmtPrice(plan.target1)}</b></div>
-                <div><span class="text-gray-500">Mục tiêu 2:</span> <b class="text-green-400">${fmtPrice(plan.target2)}</b></div>
+                <div><span class="text-gray-500">Mốc lãi 1.5R:</span> <b class="text-green-400">${fmtPrice(plan.target1)}</b></div>
+                <div><span class="text-gray-500">Mốc lãi 2.5R:</span> <b class="text-green-400">${fmtPrice(plan.target2)}</b></div>
+                ${plan.trailingStop ? `<div class="col-span-2"><span class="text-gray-500">Trailing stop (3 ATR):</span> <b class="text-amber-300">${fmtPrice(plan.trailingStop)}</b> <span class="text-gray-500">· nâng dần theo giá đóng cửa cao nhất</span></div>` : ''}
             </div>
             <div class="text-[10px] text-gray-500 mt-2">${plan.note}</div>
         </div>` : plan ? `
@@ -681,8 +688,14 @@ async function analyzeSymbol(symbol) {
             <div class="font-bold ${result.indicators.volPercent > 100 ? 'text-brand-up' : 'text-gray-400'}">${result.indicators.volPercent ? result.indicators.volPercent.toFixed(0) + '%' : '-'}</div>
         </div>
         <div class="col-span-2 bg-[#0B0E14] p-3 rounded-lg border border-dark-border">
-            <div class="text-xs text-gray-500 mb-1">Sức mạnh tương đối 20 phiên so với VN-Index</div>
-            <div class="font-bold ${result.indicators.relativeStrength20 >= 0 ? 'text-brand-up' : 'text-brand-down'}">${result.indicators.relativeStrength20 == null ? 'Chưa đủ dữ liệu' : `${result.indicators.relativeStrength20 >= 0 ? '+' : ''}${result.indicators.relativeStrength20.toFixed(2)}%`}</div>
+            <div class="text-xs text-gray-500 mb-1">Sức mạnh tương đối so với VN-Index</div>
+            <div class="flex gap-4 text-sm">
+                ${[['20 phiên', result.indicators.relativeStrength20], ['60 phiên', result.indicators.relativeStrength60]].map(([label, value]) => `<div><span class="text-gray-500 text-xs">${label}</span> <b class="${value >= 0 ? 'text-brand-up' : 'text-brand-down'}">${value == null ? '–' : `${value >= 0 ? '+' : ''}${value.toFixed(1)}%`}</b></div>`).join('')}
+            </div>
+        </div>
+        <div class="col-span-2 bg-[#0B0E14] p-3 rounded-lg border border-dark-border">
+            <div class="text-xs text-gray-500 mb-1">Giá trị giao dịch TB 20 phiên</div>
+            <div class="font-bold ${result.riskFlags?.isIlliquid ? 'text-brand-down' : 'text-white'}">${result.indicators.avgTradingValue20 == null ? '–' : `${(result.indicators.avgTradingValue20 / 1e9).toFixed(1)} tỷ`}${result.riskFlags?.isIlliquid ? ' · dưới ngưỡng 10 tỷ' : ''}</div>
         </div>
         <div class="col-span-2 bg-[#0B0E14] p-3 rounded-lg border border-dark-border">
             <div class="text-xs text-gray-500 mb-1">Cơ sở chấm điểm kỹ thuật</div>
@@ -838,8 +851,11 @@ function renderMainChart(canvasId, data) {
 
     // Chart.js default doesn't have Candlestick without plugins, so we use a Line chart with close price
     // which is usually enough for retail mobile apps.
-    const labels = data.map(d => new Date(d.time).toLocaleDateString('vi-VN'));
+    const labels = data.map(d => new Date(d.time).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' }));
     const prices = data.map(d => d.close);
+    const movingAverage = period => prices.map((_, index) => index + 1 < period
+        ? null
+        : prices.slice(index + 1 - period, index + 1).reduce((sum, value) => sum + value, 0) / period);
 
     const isUp = prices[prices.length-1] >= prices[0];
     const color = isUp ? '#00C853' : '#FF3D00';
@@ -864,6 +880,24 @@ function renderMainChart(canvasId, data) {
                     gradient.addColorStop(1, '#0B0E1400');
                     return gradient;
                 }
+            }, {
+                label: 'MA20',
+                data: movingAverage(20),
+                borderColor: '#FFC107',
+                borderWidth: 1.2,
+                pointRadius: 0,
+                pointHitRadius: 0,
+                tension: 0.1,
+                fill: false
+            }, {
+                label: 'MA50',
+                data: movingAverage(50),
+                borderColor: '#2962FF',
+                borderWidth: 1.2,
+                pointRadius: 0,
+                pointHitRadius: 0,
+                tension: 0.1,
+                fill: false
             }]
         },
         options: {
@@ -873,9 +907,10 @@ function renderMainChart(canvasId, data) {
                 intersect: false,
                 mode: 'index',
             },
-            plugins: { 
-                legend: { display: false },
+            plugins: {
+                legend: { display: true, position: 'top', align: 'start', labels: { color: '#9CA3AF', boxWidth: 10, boxHeight: 2, font: { size: 10 } } },
                 tooltip: {
+                    callbacks: { label: item => item.raw == null ? null : `${item.dataset.label}: ${fmtPrice(item.raw)}` },
                     backgroundColor: '#151924',
                     titleColor: '#D1D5DB',
                     bodyColor: '#fff',
@@ -887,13 +922,13 @@ function renderMainChart(canvasId, data) {
                 x: { 
                     display: true, 
                     grid: { display: false, drawBorder: false },
-                    ticks: { maxTicksLimit: 5, color: '#6B7280' }
+                    ticks: { maxTicksLimit: 4, maxRotation: 0, color: '#6B7280' }
                 }, 
                 y: { 
                     display: true, 
                     position: 'right',
                     grid: { color: '#2A2E39', drawBorder: false },
-                    ticks: { color: '#6B7280' }
+                    ticks: { color: '#6B7280', maxTicksLimit: 5, callback: value => `${Number(value).toLocaleString('vi-VN')}k` }
                 } 
             },
         }

@@ -134,19 +134,26 @@ function calculateOutcome(row, candles, horizon) {
     let exitPrice = exitCandle.close;
     let evaluatedDate = new Date(exitCandle.time).toISOString().slice(0, 10);
 
-    // Bắt đầu từ phiên sau phiên vào để tránh dùng high/low đã xảy ra trước lúc khớp lệnh.
-    for (const candle of windowCandles.slice(1)) {
-        if (row.tradePlan?.stopLoss && (candle.open <= row.tradePlan.stopLoss || candle.low <= row.tradePlan.stopLoss)) {
-            status = 'STOP';
-            exitPrice = candle.open <= row.tradePlan.stopLoss ? candle.open : row.tradePlan.stopLoss;
+    // Cùng quy tắc với backtest: T+2 (chỉ bán từ phiên thứ ba của cửa sổ), dừng lỗ ban đầu
+    // và trailing stop 3 ATR theo giá đóng cửa cao nhất, chỉ được nâng lên.
+    const atr = row.tradePlan?.atr || entryPrice * 0.03;
+    const trailMultiple = typeof TRAILING_STOP_ATR_MULTIPLE === 'number' ? TRAILING_STOP_ATR_MULTIPLE : 3;
+    let activeStop = row.tradePlan?.stopLoss || 0;
+    let trailingActive = false;
+    let highestClose = entryPrice;
+    for (let index = 1; index < windowCandles.length; index++) {
+        const candle = windowCandles[index];
+        if (index >= 2 && activeStop && (candle.open <= activeStop || candle.low <= activeStop)) {
+            status = trailingActive ? 'TRAIL' : 'STOP';
+            exitPrice = candle.open <= activeStop ? candle.open : activeStop;
             evaluatedDate = new Date(candle.time).toISOString().slice(0, 10);
             break;
         }
-        if (row.tradePlan?.target1 && candle.high >= row.tradePlan.target1) {
-            status = 'TARGET';
-            exitPrice = row.tradePlan.target1;
-            evaluatedDate = new Date(candle.time).toISOString().slice(0, 10);
-            break;
+        highestClose = Math.max(highestClose, candle.close);
+        const trailingStop = highestClose - atr * trailMultiple;
+        if (trailingStop > activeStop) {
+            activeStop = trailingStop;
+            trailingActive = true;
         }
     }
     const executionExitPrice = exitPrice * (1 - SIGNAL_SLIPPAGE_RATE);
