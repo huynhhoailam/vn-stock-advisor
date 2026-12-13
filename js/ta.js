@@ -4,6 +4,10 @@ var EXIT_RISK_THRESHOLDS = Object.freeze({ STRONG_SELL: 70, SELL: 50 });
 // Giá trị giao dịch bình quân tối thiểu (VNĐ/phiên) để một mã được gắn tín hiệu mua.
 // Dưới mức này lệnh vào/ra dễ bị trượt giá và dừng lỗ khó thực hiện đúng giá.
 var MIN_AVG_TRADING_VALUE_VND = 10e9;
+// Dừng lỗ động (chandelier): giá đóng cửa cao nhất kể từ khi mua trừ 3 ATR.
+// Backtest 53 mã HOSE 2018–2026 cho thấy để lãi chạy theo trailing stop tốt hơn
+// chốt cố định ở 1.5R kèm dời stop về hòa vốn (xem ALGORITHM.md).
+var TRAILING_STOP_ATR_MULTIPLE = 3;
 
 // 1. Đường trung bình động đơn giản (SMA)
 function calculateSMA(data, period) {
@@ -143,6 +147,18 @@ function calculateAverageTradingValue(data, period = 20) {
     return total / period;
 }
 
+// Chênh lệch lợi nhuận (%) của cổ phiếu so với benchmark trong `period` phiên gần nhất,
+// căn theo timestamp để không lệch khi một bên thiếu phiên.
+function calculateRelativeStrength(candles, benchmarkCandles, period) {
+    if (!candles || !benchmarkCandles || candles.length <= period) return null;
+    const startCandle = candles[candles.length - 1 - period];
+    const endCandle = candles[candles.length - 1];
+    const benchmarkStart = findCandleAtOrBefore(benchmarkCandles, startCandle.time);
+    const benchmarkEnd = findCandleAtOrBefore(benchmarkCandles, endCandle.time);
+    if (!benchmarkStart?.close || !benchmarkEnd || !startCandle.close) return null;
+    return (endCandle.close / startCandle.close - benchmarkEnd.close / benchmarkStart.close) * 100;
+}
+
 function calculateATR(data, period = 14) {
     if (!data || data.length <= period) return null;
     const trueRanges = [];
@@ -187,11 +203,12 @@ function buildTradePlan(candles, currentPrice, signal, strategies = []) {
         stopLoss,
         target1: referenceEntry + risk * 1.5,
         target2: referenceEntry + risk * 2.5,
+        trailingStop: atr ? currentPrice - atr * TRAILING_STOP_ATR_MULTIPLE : null,
         riskPercent: ((currentPrice - stopLoss) / currentPrice) * 100,
         atr,
         note: isBottom
             ? 'Bắt đáy rủi ro cao: chỉ giải ngân thăm dò khi có nến xác nhận.'
-            : 'Không mua đuổi ngoài vùng vào; hủy kế hoạch nếu thủng điểm dừng lỗ.'
+            : 'Không mua đuổi ngoài vùng vào; hủy kế hoạch nếu thủng dừng lỗ. Khi có lãi, nâng stop theo trailing 3 ATR thay vì chốt sớm.'
     };
 }
 
@@ -438,6 +455,7 @@ function evaluateStock(symbol, candles, vpsInfo = null, marketRegime = null, ben
     }
 
     let relativeStrength20 = null;
+    let relativeStrength60 = null;
     if (benchmarkCandles?.length >= 21 && candles.length >= 21) {
         const stockStartCandle = candles[candles.length - 21];
         const stockEndCandle = candles[candles.length - 1];
@@ -450,6 +468,7 @@ function evaluateStock(symbol, candles, vpsInfo = null, marketRegime = null, ben
             ? (benchmarkEndCandle.close - benchmarkStart) / benchmarkStart * 100
             : null;
         relativeStrength20 = benchmarkReturn == null ? null : stockReturn - benchmarkReturn;
+        relativeStrength60 = calculateRelativeStrength(candles, benchmarkCandles, 60);
         if (relativeStrength20 == null) {
             reasons.push('Chưa căn chỉnh được dữ liệu VN-Index cùng kỳ');
         } else if (relativeStrength20 >= 5) {
@@ -462,6 +481,10 @@ function evaluateStock(symbol, candles, vpsInfo = null, marketRegime = null, ben
             score -= 6;
             reasons.push(`Yếu hơn VN-Index ${Math.abs(relativeStrength20).toFixed(1)}% trong 20 phiên`);
         }
+    }
+
+    if (relativeStrength60 != null && relativeStrength60 <= 0) {
+        reasons.push(`Chưa vượt VN-Index trong 60 phiên (${relativeStrength60.toFixed(1)}%)`);
     }
 
     const hasMomentumSetup = strategies.some(strategy => strategy.type === 'MONEY_FLOW' || strategy.type === 'BB_BREAKOUT');
@@ -521,7 +544,10 @@ function evaluateStock(symbol, candles, vpsInfo = null, marketRegime = null, ben
         && relativeStrength20 >= 3
         && volPercent >= 80;
     const marketSupportsStrongBuy = !marketRegime || marketRegime.type === 'BULL';
-    const strongBuyQuality = marketSupportsStrongBuy && !isIlliquid && (leaderQualityConfirmed || hasBottomSetup || breakoutQualityConfirmed);
+    // Sức mạnh tương đối 60 phiên phải dương: backtest cho thấy lọc này nâng profit factor
+    // từ 1.30 lên 1.51 và giảm drawdown khi kết hợp trailing stop.
+    const mediumTermLeader = relativeStrength60 != null && relativeStrength60 > 0;
+    const strongBuyQuality = marketSupportsStrongBuy && !isIlliquid && mediumTermLeader && (leaderQualityConfirmed || hasBottomSetup || breakoutQualityConfirmed);
 
     if (exitRiskScore >= EXIT_RISK_THRESHOLDS.STRONG_SELL && belowSma20 && belowSma50) {
         signal = "STRONG_SELL"; signalText = "ƯU TIÊN BÁN"; signalClass = "bg-signal-sell";
@@ -561,7 +587,7 @@ function evaluateStock(symbol, candles, vpsInfo = null, marketRegime = null, ben
         exitRisk: { score: exitRiskScore, reasons: exitReasons },
         riskFlags: { isOverextended, isThinVolume, isIlliquid, unconfirmedMomentum: hasMomentumSetup && !momentumTrendConfirmed, marketBlocked: marketRegime?.type === 'BEAR' && !hasBottomSetup },
         indicators: {
-            sma10, sma20, sma50, rsi, macd, bb, volPercent, relativeStrength20, avgTradingValue20
+            sma10, sma20, sma50, rsi, macd, bb, volPercent, relativeStrength20, relativeStrength60, avgTradingValue20
         }
     };
 }

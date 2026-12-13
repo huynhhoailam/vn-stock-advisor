@@ -157,6 +157,10 @@ const illiquidLeader = evaluateStock('ILQ', Array.from({ length: 80 }, (_, index
 assert(liquidLeader.riskFlags.isIlliquid === false && liquidLeader.indicators.avgTradingValue20 > 10e9, 'Mã thanh khoản cao không bị gắn cờ.');
 assert(illiquidLeader.riskFlags.isIlliquid === true, 'Mã giá trị giao dịch thấp phải có cờ thanh khoản.');
 assert(illiquidLeader.signal !== 'BUY' && illiquidLeader.signal !== 'STRONG_BUY', 'Mã thanh khoản thấp không được gắn tín hiệu mua.');
+assert(liquidLeader.signal === 'STRONG_BUY', 'Mã dẫn dắt thanh khoản tốt, vượt VN-Index 20 và 60 phiên được gắn CÂN NHẮC MUA.');
+const laggardRecent = Array.from({ length: 80 }, (_, index) => candle(index + 1, index < 55 ? 60 - index * 0.5 : 32.5 + (index - 55) * 0.6, 2e6));
+const laggard = evaluateStock('LAG', laggardRecent, null, { type: 'BULL', adjustment: 7 }, risingBenchmark);
+assert(laggard.indicators.relativeStrength60 < 0 && laggard.signal !== 'STRONG_BUY', 'Chưa vượt VN-Index 60 phiên thì không được gắn CÂN NHẮC MUA.');
 detectStrategies = originalDetectStrategies;
 calculateRSI = originalRSI;
 calculateMACD = originalMACD;

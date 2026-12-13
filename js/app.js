@@ -659,8 +659,9 @@ async function analyzeSymbol(symbol) {
             <div class="grid grid-cols-2 gap-2 text-xs">
                 <div><span class="text-gray-500">Vùng vào:</span> <b class="text-white">${fmtPrice(plan.entryLow)}–${fmtPrice(plan.entryHigh)}</b></div>
                 <div><span class="text-gray-500">Dừng lỗ:</span> <b class="text-red-400">${fmtPrice(plan.stopLoss)} (-${plan.riskPercent.toFixed(1)}%)</b></div>
-                <div><span class="text-gray-500">Mục tiêu 1:</span> <b class="text-green-400">${fmtPrice(plan.target1)}</b></div>
-                <div><span class="text-gray-500">Mục tiêu 2:</span> <b class="text-green-400">${fmtPrice(plan.target2)}</b></div>
+                <div><span class="text-gray-500">Mốc lãi 1.5R:</span> <b class="text-green-400">${fmtPrice(plan.target1)}</b></div>
+                <div><span class="text-gray-500">Mốc lãi 2.5R:</span> <b class="text-green-400">${fmtPrice(plan.target2)}</b></div>
+                ${plan.trailingStop ? `<div class="col-span-2"><span class="text-gray-500">Trailing stop (3 ATR):</span> <b class="text-amber-300">${fmtPrice(plan.trailingStop)}</b> <span class="text-gray-500">· nâng dần theo giá đóng cửa cao nhất</span></div>` : ''}
             </div>
             <div class="text-[10px] text-gray-500 mt-2">${plan.note}</div>
         </div>` : plan ? `
@@ -692,8 +693,14 @@ async function analyzeSymbol(symbol) {
             <div class="font-bold ${result.indicators.volPercent > 100 ? 'text-brand-up' : 'text-gray-400'}">${result.indicators.volPercent ? result.indicators.volPercent.toFixed(0) + '%' : '-'}</div>
         </div>
         <div class="col-span-2 bg-[#0B0E14] p-3 rounded-lg border border-dark-border">
-            <div class="text-xs text-gray-500 mb-1">Sức mạnh tương đối 20 phiên so với VN-Index</div>
-            <div class="font-bold ${result.indicators.relativeStrength20 >= 0 ? 'text-brand-up' : 'text-brand-down'}">${result.indicators.relativeStrength20 == null ? 'Chưa đủ dữ liệu' : `${result.indicators.relativeStrength20 >= 0 ? '+' : ''}${result.indicators.relativeStrength20.toFixed(2)}%`}</div>
+            <div class="text-xs text-gray-500 mb-1">Sức mạnh tương đối so với VN-Index</div>
+            <div class="flex gap-4 text-sm">
+                ${[['20 phiên', result.indicators.relativeStrength20], ['60 phiên', result.indicators.relativeStrength60]].map(([label, value]) => `<div><span class="text-gray-500 text-xs">${label}</span> <b class="${value >= 0 ? 'text-brand-up' : 'text-brand-down'}">${value == null ? '–' : `${value >= 0 ? '+' : ''}${value.toFixed(1)}%`}</b></div>`).join('')}
+            </div>
+        </div>
+        <div class="col-span-2 bg-[#0B0E14] p-3 rounded-lg border border-dark-border">
+            <div class="text-xs text-gray-500 mb-1">Giá trị giao dịch TB 20 phiên</div>
+            <div class="font-bold ${result.riskFlags?.isIlliquid ? 'text-brand-down' : 'text-white'}">${result.indicators.avgTradingValue20 == null ? '–' : `${(result.indicators.avgTradingValue20 / 1e9).toFixed(1)} tỷ`}${result.riskFlags?.isIlliquid ? ' · dưới ngưỡng 10 tỷ' : ''}</div>
         </div>
         <div class="col-span-2 bg-[#0B0E14] p-3 rounded-lg border border-dark-border">
             <div class="text-xs text-gray-500 mb-1">Cơ sở chấm điểm kỹ thuật</div>

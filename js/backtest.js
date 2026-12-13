@@ -1,4 +1,6 @@
 // Backtest walk-forward: chỉ dùng dữ liệu đã có tại thời điểm tạo tín hiệu.
+// Giữ tối đa 40 phiên; thoát sớm khi thủng dừng lỗ ban đầu hoặc trailing stop.
+const BACKTEST_MAX_HOLD_SESSIONS = 40;
 let backtestBenchmarkCache = null;
 
 async function getBacktestBenchmark(days) {
@@ -56,14 +58,14 @@ function runWalkForwardBacktest(symbol, candles, benchmarkCandles = [], strategy
         const entryCandle = candles[entryIndex];
         const entryPrice = rawEntryPrice * (1 + PAPER_SLIPPAGE_RATE);
         const stopLoss = result.tradePlan.stopLoss;
-        const target = result.tradePlan.target1;
-        const initialRisk = Math.max(entryPrice - stopLoss, entryPrice * 0.01);
+        const atrAtSignal = result.tradePlan.atr || entryPrice * 0.03;
         let activeStop = stopLoss;
-        let breakevenArmed = false;
+        let highestClose = entryPrice;
+        let trailingActive = false;
         const stopRiskFraction = Math.max((entryPrice - stopLoss) / entryPrice, 0.01);
         const positionWeight = Math.min(maxPositionWeight, riskBudgetFraction / stopRiskFraction);
         const equityBeforeTrade = equity;
-        const lastExitIndex = Math.min(entryIndex + 19, candles.length - 1);
+        const lastExitIndex = Math.min(entryIndex + BACKTEST_MAX_HOLD_SESSIONS - 1, candles.length - 1);
         let exitIndex = lastExitIndex;
         let rawExitPrice = candles[lastExitIndex].close;
         let exitReason = 'TIME';
@@ -84,20 +86,16 @@ function runWalkForwardBacktest(symbol, candles, benchmarkCandles = [], strategy
             if (canSell && (candle.open <= activeStop || candle.low <= activeStop)) {
                 rawExitPrice = candle.open <= activeStop ? candle.open : activeStop;
                 exitIndex = index;
-                exitReason = breakevenArmed ? 'BREAKEVEN' : 'STOP';
+                exitReason = trailingActive ? 'TRAIL' : 'STOP';
                 break;
             }
-            if (canSell && (candle.open >= target || candle.high >= target)) {
-                rawExitPrice = Math.max(target, candle.open);
-                exitIndex = index;
-                exitReason = 'TARGET';
-                break;
-            }
-            // Chỉ dời stop từ phiên kế tiếp sau khi giá đã đi được ít nhất 1R,
-            // tránh giả định sai thứ tự high/low trong cùng một nến ngày.
-            if (!breakevenArmed && candle.high >= entryPrice + initialRisk) {
-                activeStop = entryPrice;
-                breakevenArmed = true;
+            // Trailing stop dùng giá đóng cửa nên chỉ có hiệu lực từ phiên kế tiếp,
+            // và chỉ được nâng lên, không bao giờ hạ xuống.
+            highestClose = Math.max(highestClose, candle.close);
+            const trailingStop = highestClose - atrAtSignal * TRAILING_STOP_ATR_MULTIPLE;
+            if (trailingStop > activeStop) {
+                activeStop = trailingStop;
+                trailingActive = true;
             }
         }
 
@@ -246,7 +244,7 @@ function renderBatchBacktest(summary) {
     const labels = { MONEY_FLOW: 'Dòng tiền tăng', LEADER: 'Xu hướng mạnh', BOTTOM: 'Hồi phục vùng thấp', BB_BREAKOUT: 'Bứt phá' };
     const strategies = Object.entries(summary.strategyStats).map(([key, value]) => `<div class="flex justify-between py-1 border-t border-dark-border/40"><span>${labels[key] || key} (${value.count})</span><b class="${value.totalReturn >= 0 ? 'text-green-400' : 'text-red-400'}">${(value.wins / value.count * 100).toFixed(0)}% thắng · ${(value.totalReturn / value.count).toFixed(2)}%/lệnh</b></div>`).join('');
     const symbols = [...summary.symbols].sort((a, b) => b.totalReturnPct - a.totalReturnPct).map(item => `<div class="flex justify-between py-1"><span>${item.symbol} · ${item.trades} lệnh</span><b class="${item.totalReturnPct >= 0 ? 'text-green-400' : 'text-red-400'}">${item.totalReturnPct >= 0 ? '+' : ''}${item.totalReturnPct.toFixed(2)}%</b></div>`).join('');
-    const exitLabels = { TARGET: 'Mục tiêu', STOP: 'Dừng lỗ', BREAKEVEN: 'Hòa vốn', TIME: 'Hết thời gian' };
+    const exitLabels = { TRAIL: 'Trailing stop', STOP: 'Dừng lỗ', TARGET: 'Mục tiêu', BREAKEVEN: 'Hòa vốn', TIME: 'Hết thời gian' };
     const exits = Object.entries(summary.exitReasons || {}).map(([key, value]) => `${exitLabels[key] || key}: ${value}`).join(' · ');
     const hasEvidence = summary.tradeCount >= 30;
     const positiveEdge = hasEvidence && summary.averageTrade > 0 && summary.averagePortfolioReturn > 0;
