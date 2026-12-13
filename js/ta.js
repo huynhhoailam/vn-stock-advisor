@@ -1,6 +1,9 @@
 // --- CÁC HÀM TÍNH TOÁN CHỈ BÁO KỸ THUẬT NÂNG CAO CHUYÊN GIA (EXPERT TA ENGINE) ---
 var OPPORTUNITY_THRESHOLDS = Object.freeze({ STRONG_BUY: 82, BUY: 66, NEUTRAL: 48 });
 var EXIT_RISK_THRESHOLDS = Object.freeze({ STRONG_SELL: 70, SELL: 50 });
+// Giá trị giao dịch bình quân tối thiểu (VNĐ/phiên) để một mã được gắn tín hiệu mua.
+// Dưới mức này lệnh vào/ra dễ bị trượt giá và dừng lỗ khó thực hiện đúng giá.
+var MIN_AVG_TRADING_VALUE_VND = 10e9;
 
 // 1. Đường trung bình động đơn giản (SMA)
 function calculateSMA(data, period) {
@@ -131,6 +134,15 @@ function getVolumeTrend(data, period = 20, nowMs = Date.now()) {
     return avgVol > 0 ? (projectedVol / avgVol) * 100 : 0;
 }
 
+// Giá trị giao dịch bình quân (VNĐ) của `period` phiên đã đóng trước phiên hiện tại.
+// Giá nội bộ đang ở đơn vị nghìn đồng nên nhân 1.000.
+function calculateAverageTradingValue(data, period = 20) {
+    if (!data || data.length <= period) return null;
+    const sessions = data.slice(-(period + 1), -1);
+    const total = sessions.reduce((sum, candle) => sum + (Number(candle.close) || 0) * 1000 * (Number(candle.volume) || 0), 0);
+    return total / period;
+}
+
 function calculateATR(data, period = 14) {
     if (!data || data.length <= period) return null;
     const trueRanges = [];
@@ -163,7 +175,9 @@ function buildTradePlan(candles, currentPrice, signal, strategies = []) {
     const atr = calculateATR(candles, 14);
     const volatilityStop = atr ? currentPrice - atr * (isBottom ? 1.5 : 2) : maxRiskStop;
     const stopLoss = Math.max(structuralStop, maxRiskStop, volatilityStop);
-    const risk = Math.max(currentPrice - stopLoss, currentPrice * 0.01);
+    // R được đo từ giá vào xấu nhất (cận trên vùng vào) để tỷ lệ lợi nhuận/rủi ro không bị phóng đại.
+    const referenceEntry = entryHigh;
+    const risk = Math.max(referenceEntry - stopLoss, referenceEntry * 0.01);
     const actionable = signal === 'BUY' || signal === 'STRONG_BUY';
 
     return {
@@ -171,8 +185,8 @@ function buildTradePlan(candles, currentPrice, signal, strategies = []) {
         entryLow,
         entryHigh,
         stopLoss,
-        target1: currentPrice + risk * 1.5,
-        target2: currentPrice + risk * 2.5,
+        target1: referenceEntry + risk * 1.5,
+        target2: referenceEntry + risk * 2.5,
         riskPercent: ((currentPrice - stopLoss) / currentPrice) * 100,
         atr,
         note: isBottom
@@ -409,6 +423,11 @@ function evaluateStock(symbol, candles, vpsInfo = null, marketRegime = null, ben
 
     const isOverextended = Boolean(sma20 && currentPrice > sma20 * 1.12);
     const isThinVolume = volPercent > 0 && volPercent < 60;
+    const avgTradingValue20 = calculateAverageTradingValue(candles, 20);
+    const isIlliquid = avgTradingValue20 != null && avgTradingValue20 < MIN_AVG_TRADING_VALUE_VND;
+    if (isIlliquid) {
+        reasons.unshift(`⚠️ Giá trị giao dịch TB20 chỉ ${(avgTradingValue20 / 1e9).toFixed(1)} tỷ: khó vào/ra đúng giá`);
+    }
     if (isOverextended) {
         score -= 10;
         reasons.unshift('⚠️ Giá đã cách MA20 trên 12%: rủi ro mua đuổi cao');
@@ -502,7 +521,7 @@ function evaluateStock(symbol, candles, vpsInfo = null, marketRegime = null, ben
         && relativeStrength20 >= 3
         && volPercent >= 80;
     const marketSupportsStrongBuy = !marketRegime || marketRegime.type === 'BULL';
-    const strongBuyQuality = marketSupportsStrongBuy && (leaderQualityConfirmed || hasBottomSetup || breakoutQualityConfirmed);
+    const strongBuyQuality = marketSupportsStrongBuy && !isIlliquid && (leaderQualityConfirmed || hasBottomSetup || breakoutQualityConfirmed);
 
     if (exitRiskScore >= EXIT_RISK_THRESHOLDS.STRONG_SELL && belowSma20 && belowSma50) {
         signal = "STRONG_SELL"; signalText = "ƯU TIÊN BÁN"; signalClass = "bg-signal-sell";
@@ -510,6 +529,8 @@ function evaluateStock(symbol, candles, vpsInfo = null, marketRegime = null, ben
         signal = "SELL"; signalText = "CÂN NHẮC BÁN"; signalClass = "bg-signal-sell";
     } else if (score >= OPPORTUNITY_THRESHOLDS.STRONG_BUY && strongBuyQuality && !isOverextended) {
         signal = "STRONG_BUY"; signalText = "CÂN NHẮC MUA"; signalClass = "bg-signal-buy";
+    } else if (isIlliquid && score >= OPPORTUNITY_THRESHOLDS.BUY) {
+        signal = "HOLD"; signalText = "THANH KHOẢN THẤP"; signalClass = "bg-signal-hold";
     } else if (marketRegime?.type === 'BEAR' && score >= OPPORTUNITY_THRESHOLDS.BUY && strategies.length > 0) {
         signal = hasBottomSetup ? "BUY" : "HOLD";
         signalText = hasBottomSetup ? "THEO DÕI MUA THĂM DÒ" : "CHỜ THỊ TRƯỜNG";
@@ -538,9 +559,9 @@ function evaluateStock(symbol, candles, vpsInfo = null, marketRegime = null, ben
         tradePlan: buildTradePlan(candles, currentPrice, signal, strategies),
         marketRegime: marketRegime?.type || 'NEUTRAL',
         exitRisk: { score: exitRiskScore, reasons: exitReasons },
-        riskFlags: { isOverextended, isThinVolume, unconfirmedMomentum: hasMomentumSetup && !momentumTrendConfirmed, marketBlocked: marketRegime?.type === 'BEAR' && !hasBottomSetup },
+        riskFlags: { isOverextended, isThinVolume, isIlliquid, unconfirmedMomentum: hasMomentumSetup && !momentumTrendConfirmed, marketBlocked: marketRegime?.type === 'BEAR' && !hasBottomSetup },
         indicators: {
-            sma10, sma20, sma50, rsi, macd, bb, volPercent, relativeStrength20
+            sma10, sma20, sma50, rsi, macd, bb, volPercent, relativeStrength20, avgTradingValue20
         }
     };
 }

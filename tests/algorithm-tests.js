@@ -142,4 +142,24 @@ assert(firstTrade.exitDate === new Date(crashCandles[63].time).toISOString().sli
 assert(Math.abs(firstTrade.exitPrice - 85 * (1 - PAPER_SLIPPAGE_RATE)) < 1e-9, 'Gap qua stop phải khớp ở giá mở cửa phiên bán được đầu tiên.');
 evaluateStock = originalEvaluateStock;
 
+
+// Trade plan: R tính từ cận trên vùng vào, mục tiêu 1 = entryHigh + 1.5R.
+assert(Math.abs(atrPlan.target1 - (atrPlan.entryHigh + 1.5 * (atrPlan.entryHigh - atrPlan.stopLoss))) < 1e-9, 'Mục tiêu phải tính R từ giá vào xấu nhất.');
+
+// Thanh khoản thấp: giá trị giao dịch TB20 dưới 10 tỷ không được gắn tín hiệu mua.
+detectStrategies = () => [{ type: 'LEADER' }];
+calculateRSI = () => 60;
+calculateMACD = () => ({ macd: 2, signal: 1, hist: 1, prevHist: 0.5, isBullishCross: false });
+getVolumeTrend = () => 160;
+const risingBenchmark = Array.from({ length: 80 }, (_, index) => candle(index + 1, 100, 1000));
+const liquidLeader = evaluateStock('LIQ', Array.from({ length: 80 }, (_, index) => candle(index + 1, 20 + index * 0.1, 2e6)), null, { type: 'BULL', adjustment: 7 }, risingBenchmark);
+const illiquidLeader = evaluateStock('ILQ', Array.from({ length: 80 }, (_, index) => candle(index + 1, 20 + index * 0.1, 1000)), null, { type: 'BULL', adjustment: 7 }, risingBenchmark);
+assert(liquidLeader.riskFlags.isIlliquid === false && liquidLeader.indicators.avgTradingValue20 > 10e9, 'Mã thanh khoản cao không bị gắn cờ.');
+assert(illiquidLeader.riskFlags.isIlliquid === true, 'Mã giá trị giao dịch thấp phải có cờ thanh khoản.');
+assert(illiquidLeader.signal !== 'BUY' && illiquidLeader.signal !== 'STRONG_BUY', 'Mã thanh khoản thấp không được gắn tín hiệu mua.');
+detectStrategies = originalDetectStrategies;
+calculateRSI = originalRSI;
+calculateMACD = originalMACD;
+getVolumeTrend = originalVolumeTrend;
+
 console.log('Algorithm tests passed.');

@@ -434,52 +434,63 @@ async function runScanner() {
 
     scannedResults = []; // reset
 
-    // 2. Lọc Top 60 mã HOSE thanh khoản cao nhất qua VPS API & lấy realtime metadata
-    const { topSymbols, vpsMap } = await getTopLiquidityHoseSymbols(60, (pct, msg) => {
-        progressBar.style.width = `${pct}%`;
-        percentEl.textContent = `${pct}%`;
-        statusTextEl.textContent = msg;
-    });
-
-    // 3. Phân tích kỹ thuật chuyên sâu (120 ngày) cho Top mã thanh khoản
-    const total = topSymbols.length;
-    let completed = 0;
-    const batchSize = 20; // 20 mã song song/đợt -> Chỉ 3 đợt lặp là xong toàn bộ
-
-    for (let i = 0; i < total; i += batchSize) {
-        const batch = topSymbols.slice(i, i + batchSize);
-        const promises = batch.map(async (symbol) => {
-            try {
-                const candles = await fetchStockHistory(symbol, 120);
-                if (candles && candles.length >= 20) {
-                    const vpsInfo = vpsMap[symbol] || null;
-                    const result = evaluateStock(symbol, candles, vpsInfo, currentMarketRegime, marketBenchmarkCandles);
-                    if (result) scannedResults.push(result);
-                }
-            } catch (err) {
-                console.warn(`Lỗi khi phân tích ${symbol}:`, err);
-            }
-            completed++;
-            const pct = 40 + Math.round((completed / total) * 60); // 40% -> 100%
+    let scanFailed = false;
+    try {
+        // 2. Lọc Top 60 mã HOSE thanh khoản cao nhất qua VPS API & lấy realtime metadata
+        const { topSymbols, vpsMap } = await getTopLiquidityHoseSymbols(60, (pct, msg) => {
             progressBar.style.width = `${pct}%`;
             percentEl.textContent = `${pct}%`;
-            statusTextEl.textContent = `Bước 2/2: Đang phân tích kỹ thuật... (${completed}/${total})`;
+            statusTextEl.textContent = msg;
         });
 
-        await Promise.all(promises);
-    }
+        // 3. Phân tích kỹ thuật chuyên sâu (120 ngày) cho Top mã thanh khoản
+        const total = topSymbols.length;
+        let completed = 0;
+        const batchSize = 20; // 20 mã song song/đợt -> Chỉ 3 đợt lặp là xong toàn bộ
 
-    // Sắp xếp kết quả theo Điểm Chuyên Gia (Giảm dần)
-    scannedResults.sort((a, b) => b.score - a.score || b.indicators.volPercent - a.indicators.volPercent);
-    try {
-        await saveSignalBatch(scannedResults, currentMarketRegime);
-        await renderSignalHistoryStats();
+        for (let i = 0; i < total; i += batchSize) {
+            const batch = topSymbols.slice(i, i + batchSize);
+            const promises = batch.map(async (symbol) => {
+                try {
+                    const candles = await fetchStockHistory(symbol, 120);
+                    if (candles && candles.length >= 20) {
+                        const vpsInfo = vpsMap[symbol] || null;
+                        const result = evaluateStock(symbol, candles, vpsInfo, currentMarketRegime, marketBenchmarkCandles);
+                        if (result) scannedResults.push(result);
+                    }
+                } catch (err) {
+                    console.warn(`Lỗi khi phân tích ${symbol}:`, err);
+                }
+                completed++;
+                const pct = 40 + Math.round((completed / total) * 60); // 40% -> 100%
+                progressBar.style.width = `${pct}%`;
+                percentEl.textContent = `${pct}%`;
+                statusTextEl.textContent = `Bước 2/2: Đang phân tích kỹ thuật... (${completed}/${total})`;
+            });
+
+            await Promise.all(promises);
+        }
+
+        // Sắp xếp kết quả theo Điểm Chuyên Gia (Giảm dần)
+        scannedResults.sort((a, b) => b.score - a.score || b.indicators.volPercent - a.indicators.volPercent);
+        try {
+            await saveSignalBatch(scannedResults, currentMarketRegime);
+            await renderSignalHistoryStats();
+        } catch (error) {
+            console.warn('Không thể lưu lịch sử quét:', error.message);
+        }
     } catch (error) {
-        console.warn('Không thể lưu lịch sử quét:', error.message);
+        scanFailed = true;
+        console.error('Quét thị trường thất bại:', error);
+        statusTextEl.textContent = 'Không tải được dữ liệu thị trường. Kiểm tra kết nối và thử lại.';
+    } finally {
+        progressDiv.classList.add('hidden');
+        btn.classList.remove('hidden');
     }
-
-    progressDiv.classList.add('hidden');
-    btn.classList.remove('hidden');
+    if (scanFailed) {
+        btn.innerHTML = '<i class="fas fa-rotate-right mr-2"></i> Quét lại (lỗi dữ liệu)';
+        return;
+    }
     btn.innerHTML = '<i class="fas fa-check mr-2"></i> Đã Quét Xong';
     setTimeout(() => { btn.innerHTML = '<i class="fas fa-search mr-2"></i> Quét Cơ Hội Lại'; }, 3000);
 

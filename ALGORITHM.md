@@ -49,6 +49,8 @@ Một chiến lược được phát hiện không đồng nghĩa tự động m
 - `66`: vùng cân nhắc/theo dõi mua khi có setup hợp lệ.
 - `48`: ranh giới trung tính; dưới ngưỡng không được coi là hấp dẫn.
 
+Mã có giá trị giao dịch bình quân 20 phiên dưới 10 tỷ VNĐ được gắn cờ `isIlliquid` và chuyển thành `THANH KHOẢN THẤP` thay vì tín hiệu mua, vì lệnh vào/ra và dừng lỗ khó thực hiện đúng giá.
+
 Badge không được suy ra chỉ từ điểm. Ví dụ điểm cao nhưng giá quá giãn phải chuyển thành chờ điểm vào.
 
 ## Điểm rủi ro thoát
@@ -77,7 +79,7 @@ VN-INDEX được phân loại dựa trên giá, SMA20, SMA50 và RSI:
 
 - Vùng vào quanh giá hiện tại, hẹp hoặc rộng tùy setup bắt đáy.
 - Dừng lỗ là giá trị bảo vệ chặt nhất trong ba nhóm: đáy cấu trúc, mức rủi ro tối đa và ATR.
-- Mục tiêu 1 ở `1.5R`, mục tiêu 2 ở `2.5R`.
+- R đo từ cận trên vùng vào (giá vào xấu nhất); mục tiêu 1 ở `1.5R`, mục tiêu 2 ở `2.5R`.
 - Trạng thái hành động và ghi chú không mua đuổi.
 
 Với danh mục đã nắm giữ, dừng lỗ gợi ý có thể nâng theo giá nhưng không tự hạ xuống. Người dùng vẫn chịu trách nhiệm kiểm tra gap, thanh khoản và sự kiện doanh nghiệp.
